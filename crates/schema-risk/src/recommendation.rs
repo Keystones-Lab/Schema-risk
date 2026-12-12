@@ -92,16 +92,14 @@ pub fn suggest_fixes(
                 concurrently,
                 index_name,
                 unique,
-            } => {
-                if !concurrently {
-                    let rows = row_counts.get(table).copied().unwrap_or(0);
-                    let col_list = columns.join(", ");
-                    let unique_kw = if *unique { "UNIQUE " } else { "" };
-                    let name = index_name.as_deref().unwrap_or("idx_name");
-                    suggestions.push(rule_r01_index_concurrently(
-                        table, &col_list, unique_kw, name, rows,
-                    ));
-                }
+            } if !concurrently => {
+                let rows = row_counts.get(table).copied().unwrap_or(0);
+                let col_list = columns.join(", ");
+                let unique_kw = if *unique { "UNIQUE " } else { "" };
+                let name = index_name.as_deref().unwrap_or("idx_name");
+                suggestions.push(rule_r01_index_concurrently(
+                    table, &col_list, unique_kw, name, rows,
+                ));
             }
 
             // ── R02 + R09: ADD COLUMN — NOT NULL without DEFAULT / DEFAULT on old PG ──

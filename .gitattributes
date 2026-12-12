@@ -1,0 +1,4 @@
+# Shell scripts and Docker files must keep LF endings, or they break inside Linux/WSL.
+*.sh        text eol=lf
+Dockerfile* text eol=lf
+*.sql       text eol=lf

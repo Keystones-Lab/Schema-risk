@@ -293,7 +293,10 @@ pub fn diff(migration_graph: &SchemaGraph, live: &LiveSchema) -> DriftReport {
 
         // Indexes: check DB indexes that don't appear in migration
         let table_key = mig_table.to_ascii_lowercase();
-        let live_idx_set = live_indexes_by_table.get(&table_key).cloned().unwrap_or_default();
+        let live_idx_set = live_indexes_by_table
+            .get(&table_key)
+            .cloned()
+            .unwrap_or_default();
         let mig_idx_set = migration_indexes_by_table
             .get(&table_key)
             .cloned()

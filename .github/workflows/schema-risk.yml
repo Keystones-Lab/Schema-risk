@@ -46,12 +46,12 @@ jobs:
 
       # ── Build schema-risk binary ─────────────────────────────────────────────
       - name: Build schema-risk
-        run: cargo build --release --manifest-path schema-risk/Cargo.toml
+        run: cargo build --release --locked -p schema-risk
         env:
           RUSTFLAGS: "-D warnings"
 
       - name: Add schema-risk to PATH
-        run: echo "${{ github.workspace }}/schema-risk/target/release" >> "$GITHUB_PATH"
+        run: echo "${{ github.workspace }}/target/release" >> "$GITHUB_PATH"
 
       # ── Detect changed migration files ───────────────────────────────────────
       - name: Find changed SQL files
@@ -85,7 +85,7 @@ jobs:
 
           # Build CI report (exits non-zero on CRITICAL by default)
           schema-risk ci-report \
-            --files $FILES \
+            $FILES \
             --format github-comment \
             --fail-on critical \
             --pg-version "$PG_VERSION" \

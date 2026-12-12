@@ -1,0 +1,12 @@
+{
+  "name": "SchemaRisk",
+  "dockerComposeFile": "../docker-compose.yml",
+  "service": "dev",
+  "workspaceFolder": "/work",
+  "runServices": ["dev", "postgres"],
+  "customizations": {
+    "vscode": {
+      "extensions": ["rust-lang.rust-analyzer", "tamasfe.even-better-toml"]
+    }
+  }
+}

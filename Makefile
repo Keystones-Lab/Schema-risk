@@ -4,7 +4,7 @@
 #   cargo install schema-risk           ← Rust users
 #   curl -fsSL .../install.sh | bash    ← everyone else
 
-.PHONY: build test lint fmt check release clean smoke demo
+.PHONY: build test lint fmt check release clean smoke demo corpus docker-dev docker-test
 
 # ── Development ──────────────────────────────────────────────────────────────
 
@@ -15,16 +15,16 @@ release:
 	cargo build --release
 
 test:
-	cargo test
+	cargo test --workspace
 
 test-verbose:
 	cargo test -- --nocapture
 
 lint:
-	cargo clippy -- -D warnings
+	cargo clippy --workspace --all-targets -- -D warnings
 
 fmt:
-	cargo fmt --check
+	cargo fmt --all --check
 
 fmt-fix:
 	cargo fmt
@@ -55,6 +55,21 @@ demo: build
 	@echo "║       SchemaRisk Live Demo             ║"
 	@echo "╚═══════════════════════════════════════╝"
 	$(BIN) analyze examples/critical.sql --verbose
+
+# ── Corpus and Docker ────────────────────────────────────────────────────────
+
+# Check corpus labels against a real Postgres (needs PGHOST/PGUSER/PGPASSWORD)
+corpus:
+	bash scripts/check-corpus.sh
+
+# Open a Linux shell with every build dependency (works from Windows too)
+docker-dev:
+	docker compose run --rm dev bash
+
+# Full test run on Linux inside Docker, including the corpus against Postgres
+docker-test:
+	docker compose up -d --wait postgres
+	docker compose run --rm dev sh -c "cargo test --workspace && bash scripts/check-corpus.sh"
 
 # ── Quality gate (run before pushing / tagging) ──────────────────────────────
 

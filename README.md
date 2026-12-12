@@ -47,26 +47,32 @@ cargo install schema-risk
 ```
 
 ```bash
-schema-risk analyze migrations/001_add_index.sql
+schema-risk analyze migrations/001_add_index.sql --table-rows users:5000000
 ```
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│ SchemaRisk Analysis                                                         │
-├─────────────────────────────────────────────────────────────────────────────┤
-│ File: migrations/001_add_index.sql                                          │
-│ Risk: HIGH (score: 70)                                                      │
-├─────────────────────────────────────────────────────────────────────────────┤
-│ ⚠ WARNING                                                                   │
-│ CREATE INDEX on 'users' without CONCURRENTLY will hold a SHARE lock         │
-│ for the duration of the index build                                         │
-├─────────────────────────────────────────────────────────────────────────────┤
-│ ✓ SAFE ALTERNATIVE                                                          │
-│ CREATE INDEX CONCURRENTLY idx_email ON users(email);                        │
-└─────────────────────────────────────────────────────────────────────────────┘
+────────────────────────────────────────────────────────────
+ SchemaRisk Analysis  001_add_index.sql
+────────────────────────────────────────────────────────────
+
+  Migration Risk:  HIGH   (score: 70)
+
+  Tables affected: users
+  Estimated lock duration: ~4 min 11 sec
+  Index rebuild required: YES
+  Requires maintenance window: YES
+
+  Warnings:
+    ! CREATE INDEX on 'users' without CONCURRENTLY will hold a SHARE lock for the duration of the build (cols: email)
+
+  Recommendations:
+    → Use CREATE INDEX CONCURRENTLY to build indexes without locking the table for writes
+    → Schedule this migration during a low-traffic maintenance window
 ```
 
-**30 seconds to install. 1 command to prevent downtime.**
+Row counts matter: without `--table-rows` or `--db-url`, SchemaRisk assumes an empty table and scores this LOW.
+
+
 
 ---
                                   
@@ -77,43 +83,7 @@ schema-risk analyze migrations/001_add_index.sql
 schema-risk demo
 ```
 
-Output:
-
-```
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- SchemaRisk Demo - Real-World Migration Analysis
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-Analyzing dangerous migration...
-
-┌─────────────────────────────────────────────────────────────┐
-│ CRITICAL RISK DETECTED                                      │
-├─────────────────────────────────────────────────────────────┤
-│ Operation: ALTER COLUMN TYPE on `users.email`               │
-│ Impact:    Full table rewrite (~5M rows)                    │
-│ Lock:      ACCESS EXCLUSIVE (blocks all queries)            │
-│ Duration:  8-15 minutes estimated                           │
-├─────────────────────────────────────────────────────────────┤
-│ ✓ Zero-Downtime Alternative:                                │
-│                                                             │
-│   -- Step 1: Add shadow column                              │
-│   ALTER TABLE users ADD COLUMN email_v2 VARCHAR(255);       │
-│                                                             │
-│   -- Step 2: Backfill in batches                            │
-│   UPDATE users SET email_v2 = email WHERE email_v2 IS NULL  │
-│   LIMIT 10000;                                              │
-│                                                             │
-│   -- Step 3: Atomic swap                                    │
-│   ALTER TABLE users RENAME COLUMN email TO email_old;       │
-│   ALTER TABLE users RENAME COLUMN email_v2 TO email;        │
-│                                                             │
-│   -- Step 4: Drop old column                                │
-│   ALTER TABLE users DROP COLUMN email_old;                  │
-└─────────────────────────────────────────────────────────────┘
-
-→ This migration would have caused 15 minutes of downtime.
-→ SchemaRisk gives you the safe path instead.
-```
+The demo analyzes a sample migration with an index build, a NOT NULL column and a dropped column, then prints the safe alternatives.
 
 ---
 
@@ -127,8 +97,16 @@ cargo install schema-risk
 
 # From source
 git clone https://github.com/Keystones-Lab/Schema-risk
-cd Schema-risk && cargo install --path .
+cd Schema-risk && cargo install --path crates/schema-risk
+
+# With Docker (no Rust needed)
+docker build -t schema-risk .
+docker run --rm -v "$PWD:/work" schema-risk analyze migrations/
 ```
+
+**Windows:** the native binary works today. From Phase 1 the parser uses libpg_query
+(Postgres's own C parser), which is easiest to build on Linux, so the supported paths
+on Windows are **WSL** or **Docker**. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ### Analyze Your Migrations
 
@@ -209,18 +187,30 @@ jobs:
 
 | Operation | Risk | Why It's Dangerous |
 |-----------|------|-------------------|
-| `CREATE INDEX` (no `CONCURRENTLY`) |  HIGH | Blocks all writes during build |
-| `ALTER COLUMN TYPE` |  HIGH | Full table rewrite, exclusive lock |
-| `ADD COLUMN NOT NULL` (no default) |  HIGH | Fails on existing rows |
-| `DROP TABLE` |  CRITICAL | Irreversible data loss |
-| `DROP COLUMN` |  HIGH | Breaks app code still reading it |
-| `RENAME COLUMN/TABLE` |  HIGH | Breaks all downstream queries |
-| `SET NOT NULL` |  MEDIUM | Full table scan to validate |
-| `ADD COLUMN DEFAULT` (PG < 11) |  HIGH | Table rewrite (metadata-only on PG11+) |
-| `TRUNCATE` |  CRITICAL | Immediate data destruction |
-| `ON DELETE CASCADE` |  MEDIUM | Silent cascading deletes |
+| `CREATE INDEX` (no `CONCURRENTLY`) | HIGH on large tables | Blocks all writes during build |
+| `ALTER COLUMN TYPE` (non-text target) | MEDIUM–HIGH | Full table rewrite, exclusive lock |
+| `ADD COLUMN NOT NULL` (no default) | MEDIUM–HIGH | Fails on existing rows |
+| `DROP TABLE` | CRITICAL | Irreversible data loss |
+| `DROP COLUMN` | HIGH | Breaks app code still reading it |
+| `RENAME COLUMN/TABLE` | HIGH | Breaks all downstream queries |
+| `SET NOT NULL` | MEDIUM on large tables | Full table scan to validate |
+| `ADD COLUMN DEFAULT` (PG < 11) | HIGH | Table rewrite (metadata-only on PG11+ for constant defaults) |
+| `TRUNCATE` | CRITICAL | Immediate data destruction |
+| `ON DELETE CASCADE` | MEDIUM | Silent cascading deletes |
 
----
+### Known gaps
+
+SchemaRisk does **not** yet catch the cases below. They are tracked as labelled test cases in
+[`corpus/cases/`](corpus/cases), checked against real Postgres 14–18 in CI, and fixed in Phase 1
+of the [roadmap](docs/ROADMAP.md).
+
+- Type changes judged only by the new type: `int → text` and `text → varchar(n)` are reported LOW, but rewrite the table
+- Non-constant defaults (`DEFAULT now()`, `gen_random_uuid()`) are treated as metadata-only, but rewrite the table
+- `serial` and `GENERATED ... STORED` columns (table rewrite)
+- `ADD FOREIGN KEY` / `ADD CHECK` without `NOT VALID`
+- `CREATE INDEX CONCURRENTLY` inside a transaction (Postgres rejects it)
+- Missing `lock_timeout`, and `UPDATE` / `DELETE` without `WHERE`
+- Scores are added together, so many safe statements can add up to a false HIGH
 
 ## Commands
 
@@ -319,7 +309,7 @@ SchemaRisk knows PostgreSQL internals. Same SQL, different behavior:
 | Operation | PG 10 | PG 11+ |
 |-----------|-------|--------|
 | `ADD COLUMN DEFAULT` | Full table rewrite | Metadata-only ✓ |
-| `SET NOT NULL` | Long exclusive lock | CHECK constraint workaround available |
+| `SET NOT NULL` | Full scan under exclusive lock | Same, but on PG12+ a validated `CHECK (col IS NOT NULL)` lets it skip the scan |
 
 ```bash
 # Score accurately for your PG version
@@ -385,9 +375,11 @@ A: Currently PostgreSQL only. The locking and DDL behavior is Postgres-specific.
 ```bash
 git clone https://github.com/Keystones-Lab/Schema-risk
 cd Schema-risk
-cargo test
-cargo clippy -- -D warnings
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+Windows contributors: use WSL or Docker, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ---
 
