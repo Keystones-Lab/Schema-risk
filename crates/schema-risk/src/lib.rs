@@ -18,6 +18,7 @@ pub mod loader;
 pub mod locks;
 pub mod output;
 pub mod parser;
+pub mod pg;
 pub mod recommendation;
 pub mod sarif;
 pub mod simulation {

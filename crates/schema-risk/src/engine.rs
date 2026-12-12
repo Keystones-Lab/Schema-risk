@@ -26,6 +26,12 @@ pub struct RiskEngine {
     /// a DEFAULT is metadata-only on PG11+ but triggers a full table rewrite
     /// on PG10 and below.  Defaults to 14 (current PostgreSQL LTS).
     pub pg_version: u32,
+    /// SQL replayed as the existing schema before analysis (`--schema`).
+    pub schema_sql: Vec<String>,
+    /// The migration runner wraps each file in a transaction (`--in-transaction`).
+    pub assume_transaction: bool,
+    /// Rule ids or names to skip (`rules.disabled` in schema-risk.yml).
+    pub disabled_rules: Vec<String>,
 }
 
 impl RiskEngine {
@@ -34,6 +40,9 @@ impl RiskEngine {
             row_counts,
             live_schema: None,
             pg_version: 14,
+            schema_sql: Vec::new(),
+            assume_transaction: false,
+            disabled_rules: Vec::new(),
         }
     }
 
@@ -56,11 +65,80 @@ impl RiskEngine {
             row_counts,
             live_schema: Some(live),
             pg_version: 14,
+            schema_sql: Vec::new(),
+            assume_transaction: false,
+            disabled_rules: Vec::new(),
         }
     }
 
-    /// Run every rule against the parsed statements and build a graph, then
-    /// return the final report for the file.
+    /// Replay these SQL texts as the existing schema before each analysis.
+    pub fn with_schema(mut self, schema_sql: Vec<String>) -> Self {
+        self.schema_sql = schema_sql;
+        self
+    }
+
+    /// Treat every migration file as wrapped in a transaction.
+    pub fn with_transaction(mut self, assume_transaction: bool) -> Self {
+        self.assume_transaction = assume_transaction;
+        self
+    }
+
+    /// Skip these rules (ids such as `SR012`, or names).
+    pub fn with_disabled_rules(mut self, rules: Vec<String>) -> Self {
+        self.disabled_rules = rules;
+        self
+    }
+
+    /// A libpg_query analyzer configured like this engine, with the
+    /// `--schema` context already loaded. Reuse one analyzer across the files
+    /// of a migration directory, in order, so each file sees the schema the
+    /// earlier ones left.
+    pub fn analyzer(&self) -> sr_postgres::Analyzer {
+        let mut analyzer = sr_postgres::Analyzer::new(sr_postgres::Options {
+            pg_version: self.pg_version,
+            row_counts: self.row_counts.clone(),
+            assume_transaction: self.assume_transaction,
+            disabled_rules: self.disabled_rules.clone(),
+        });
+        for sql in &self.schema_sql {
+            let _ = analyzer.load_schema(sql);
+        }
+        analyzer
+    }
+
+    /// Analyze one file with the libpg_query engine.
+    pub fn analyze_sql(&self, file: &str, sql: &str) -> MigrationReport {
+        let mut analyzer = self.analyzer();
+        self.analyze_with(&mut analyzer, file, sql)
+    }
+
+    /// Analyze one file with an existing analyzer (keeps schema context).
+    pub fn analyze_with(
+        &self,
+        analyzer: &mut sr_postgres::Analyzer,
+        file: &str,
+        sql: &str,
+    ) -> MigrationReport {
+        let analysis = analyzer
+            .analyze(sql)
+            .expect("the analyzer reports parse errors as findings");
+        crate::pg::report(file, &analysis, &self.row_counts, self.pg_version)
+    }
+
+    /// Fix suggestions from the libpg_query engine.
+    pub fn fixes_sql(&self, sql: &str) -> Vec<crate::recommendation::FixSuggestion> {
+        let mut analyzer = self.analyzer();
+        match analyzer.analyze(sql) {
+            Ok(analysis) => crate::pg::fixes(&analysis),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// Legacy engine: rules over `sqlparser-rs` statements, scores summed.
+    ///
+    /// Kept for `explain`, `graph` and `diff`, which still use the legacy
+    /// parser's statement model. Risk decisions (`analyze`, `ci-report`,
+    /// `guard`, `fix`, `doctor`) use [`RiskEngine::analyze_sql`].
     pub fn analyze(&self, file: &str, statements: &[ParsedStatement]) -> MigrationReport {
         let mut graph = SchemaGraph::new();
         let mut operations: Vec<DetectedOperation> = Vec::new();

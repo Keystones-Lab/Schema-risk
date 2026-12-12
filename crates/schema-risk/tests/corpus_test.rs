@@ -12,7 +12,7 @@
 //! fix gets recorded by flipping its status to `pass`. That way the list of
 //! gaps in the README can never silently drift from reality.
 
-use schema_risk::{engine::RiskEngine, parser, types::RiskLevel};
+use schema_risk::{engine::RiskEngine, types::RiskLevel};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -93,10 +93,16 @@ fn corpus_cases_match_their_declared_status() {
 
     let mut problems = Vec::new();
     let mut gaps = 0;
+    // Every case runs against corpus/setup.sql, the same schema
+    // scripts/check-corpus.sh loads into real Postgres.
+    let setup = fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/setup.sql"),
+    )
+    .unwrap();
+    let engine = RiskEngine::new(HashMap::new()).with_schema(vec![setup]);
 
     for case in &cases {
-        let stmts = parser::parse(&case.sql).expect("parser should not hard-fail");
-        let report = RiskEngine::new(HashMap::new()).analyze(&case.name, &stmts);
+        let report = engine.analyze_sql(&case.name, &case.sql);
         let got = report.overall_risk;
 
         let correct = case.expect_min.is_none_or(|min| got >= min)

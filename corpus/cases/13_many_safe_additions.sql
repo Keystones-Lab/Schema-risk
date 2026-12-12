@@ -1,5 +1,5 @@
 -- @expect-max: low
--- @status: known-gap
+-- @status: pass
 -- @why: twelve metadata-only column additions are safe. Summing scores turns them into a false HIGH.
 ALTER TABLE t1 ADD COLUMN c int;
 ALTER TABLE t2 ADD COLUMN c int;

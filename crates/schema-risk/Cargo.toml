@@ -24,7 +24,9 @@ path = "src/main.rs"
 # CLI framework
 clap = { version = "4.5", features = ["derive", "color", "env"] }
 
-# SQL parsing
+# SQL parsing: libpg_query-based analyzer (risk decisions)
+sr-postgres = { path = "../sr-postgres", version = "0.1.3" }
+# Legacy parser, still used by explain / graph / diff
 sqlparser = "0.53"
 
 # Async runtime (minimal features for faster compile)

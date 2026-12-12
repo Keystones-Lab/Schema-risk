@@ -191,7 +191,7 @@ pub fn suggest_fixes(
 pub fn apply_fixes(sql: &str, suggestions: &[FixSuggestion]) -> String {
     let has_r01 = suggestions
         .iter()
-        .any(|s| s.rule_id == "R01" && s.auto_fixable);
+        .any(|s| (s.rule_id == "R01" || s.rule_id == "SR008") && s.auto_fixable);
     if !has_r01 {
         return sql.to_string();
     }

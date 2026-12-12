@@ -1,0 +1,62 @@
+# What each statement does to one table, measured on a real Postgres server.
+#
+# Columns (tab-separated): table, strongest lock on it (pg_locks.mode),
+# rewrite (yes = relfilenode changes), oldest Postgres major the line applies to, statement.
+# Checked two ways:
+#   cargo test -p sr-postgres --test locks_fixture   the analyzer agrees with this file
+#   scripts/check-locks.sh                           Postgres agrees with this file
+# Tables come from corpus/setup.sql.
+users	AccessExclusiveLock	no	14	ALTER TABLE users ADD COLUMN x int
+users	AccessExclusiveLock	no	14	ALTER TABLE users ADD COLUMN x int DEFAULT 5
+users	AccessExclusiveLock	no	14	ALTER TABLE users ADD COLUMN x int NOT NULL DEFAULT 0
+users	AccessExclusiveLock	no	14	ALTER TABLE users ADD COLUMN x timestamptz DEFAULT now()
+users	AccessExclusiveLock	yes	14	ALTER TABLE users ADD COLUMN x timestamptz DEFAULT clock_timestamp()
+users	AccessExclusiveLock	yes	14	ALTER TABLE users ADD COLUMN x uuid DEFAULT gen_random_uuid()
+users	AccessExclusiveLock	yes	14	ALTER TABLE users ADD COLUMN x float8 DEFAULT random()
+users	AccessExclusiveLock	yes	14	ALTER TABLE users ADD COLUMN x bigserial
+users	AccessExclusiveLock	yes	14	ALTER TABLE users ADD COLUMN x int GENERATED ALWAYS AS IDENTITY
+users	AccessExclusiveLock	yes	14	ALTER TABLE users ADD COLUMN x int GENERATED ALWAYS AS (a * 2) STORED
+users	AccessExclusiveLock	no	18	ALTER TABLE users ADD COLUMN x int GENERATED ALWAYS AS (a * 2) VIRTUAL
+users	AccessExclusiveLock	yes	14	ALTER TABLE users ALTER COLUMN id TYPE bigint
+users	AccessExclusiveLock	yes	14	ALTER TABLE users ALTER COLUMN id TYPE text
+users	AccessExclusiveLock	yes	14	ALTER TABLE users ALTER COLUMN name TYPE varchar(10)
+users	AccessExclusiveLock	yes	14	ALTER TABLE users ALTER COLUMN status TYPE varchar(50)
+users	AccessExclusiveLock	no	14	ALTER TABLE users ALTER COLUMN name TYPE varchar
+orders	AccessExclusiveLock	yes	14	ALTER TABLE orders ALTER COLUMN amount TYPE numeric(12,2)
+ty	AccessExclusiveLock	no	14	ALTER TABLE ty ALTER COLUMN v10 TYPE varchar(20)
+ty	AccessExclusiveLock	yes	14	ALTER TABLE ty ALTER COLUMN v10 TYPE varchar(5)
+ty	AccessExclusiveLock	no	14	ALTER TABLE ty ALTER COLUMN v10 TYPE text
+ty	AccessExclusiveLock	no	14	ALTER TABLE ty ALTER COLUMN n52 TYPE numeric(8,2)
+ty	AccessExclusiveLock	yes	14	ALTER TABLE ty ALTER COLUMN n52 TYPE numeric(8,3)
+ty	AccessExclusiveLock	no	14	ALTER TABLE ty ALTER COLUMN n52 TYPE numeric
+ty	AccessExclusiveLock	yes	14	ALTER TABLE ty ALTER COLUMN c5 TYPE char(10)
+ty	AccessExclusiveLock	yes	14	ALTER TABLE ty ALTER COLUMN c5 TYPE text
+ty	AccessExclusiveLock	no	14	ALTER TABLE ty ALTER COLUMN vb TYPE varbit(8)
+ty	AccessExclusiveLock	no	14	ALTER TABLE ty ALTER COLUMN ci TYPE inet
+ty	AccessExclusiveLock	yes	14	SET TimeZone = 'America/New_York'; ALTER TABLE ty ALTER COLUMN ts TYPE timestamptz
+ty	AccessExclusiveLock	yes	14	ALTER TABLE ty ALTER COLUMN js TYPE jsonb USING js::jsonb
+ty	AccessExclusiveLock	yes	14	ALTER TABLE ty ALTER COLUMN i TYPE bigint
+users	AccessExclusiveLock	no	14	ALTER TABLE users ALTER COLUMN email SET NOT NULL
+users	AccessExclusiveLock	no	14	ALTER TABLE users ALTER COLUMN email DROP NOT NULL
+users	AccessExclusiveLock	no	14	ALTER TABLE users ALTER COLUMN email SET DEFAULT 'x'
+users	AccessExclusiveLock	no	14	ALTER TABLE users ADD CONSTRAINT c CHECK (a > -1)
+users	AccessExclusiveLock	no	14	ALTER TABLE users ADD CONSTRAINT c CHECK (a > -1) NOT VALID
+users	AccessExclusiveLock	no	14	ALTER TABLE users ADD CONSTRAINT u UNIQUE (email)
+orders	ShareRowExclusiveLock	no	14	ALTER TABLE orders ADD CONSTRAINT f FOREIGN KEY (user_id) REFERENCES users(id)
+users	ShareRowExclusiveLock	no	14	ALTER TABLE orders ADD CONSTRAINT f FOREIGN KEY (user_id) REFERENCES users(id)
+orders	ShareRowExclusiveLock	no	14	ALTER TABLE orders ADD CONSTRAINT f FOREIGN KEY (user_id) REFERENCES users(id) NOT VALID
+users	AccessExclusiveLock	no	14	ALTER TABLE users DROP COLUMN a
+users	AccessExclusiveLock	no	14	ALTER TABLE users RENAME COLUMN a TO b
+users	ShareLock	no	14	CREATE INDEX i ON users(name)
+ty	AccessExclusiveLock	no	14	DROP INDEX ty_i
+users	AccessExclusiveLock	yes	14	ALTER TABLE users SET UNLOGGED
+users	AccessExclusiveLock	yes	14	CLUSTER users USING users_pkey
+users	ShareLock	no	14	REINDEX TABLE users
+users	AccessExclusiveLock	yes	14	TRUNCATE users
+users	ShareUpdateExclusiveLock	no	14	ALTER TABLE users ALTER COLUMN a SET STATISTICS 500
+ty	ShareUpdateExclusiveLock	no	14	ALTER TABLE ty SET (fillfactor = 70)
+ty	ShareUpdateExclusiveLock	no	14	ALTER TABLE ty ALTER COLUMN i SET (n_distinct = 100)
+ty	AccessExclusiveLock	no	14	ALTER TABLE ty ALTER COLUMN v10 SET STORAGE EXTERNAL
+ty	AccessExclusiveLock	no	14	ALTER TABLE ty ENABLE ROW LEVEL SECURITY
+ty	AccessExclusiveLock	no	14	ALTER TABLE ty REPLICA IDENTITY FULL
+users	RowExclusiveLock	no	14	UPDATE users SET status = 'x'
