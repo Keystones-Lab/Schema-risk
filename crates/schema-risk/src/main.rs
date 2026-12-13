@@ -89,6 +89,17 @@ enum Commands {
         /// Example: --pg-version 14
         #[arg(long, default_value = "14")]
         pg_version: u32,
+
+        /// SQL files replayed as the existing schema before analysis, e.g. a
+        /// `pg_dump --schema-only` file or earlier migrations. Repeatable; globs allowed.
+        /// Lets rules see column types and constraints that already exist.
+        #[arg(long = "schema", value_name = "FILE")]
+        schema: Vec<String>,
+
+        /// Treat each migration file as wrapped in a transaction, as Flyway,
+        /// Django and Rails do by default (CREATE INDEX CONCURRENTLY then fails).
+        #[arg(long)]
+        in_transaction: bool,
     },
 
     /// Provide a detailed step-by-step explanation of each SQL statement
@@ -156,6 +167,21 @@ enum Commands {
         /// Table row estimates to improve size-aware suggestions (format: "users:5000000")
         #[arg(long)]
         table_rows: Option<String>,
+
+        /// Target PostgreSQL major version.
+        #[arg(long, default_value = "14")]
+        pg_version: u32,
+
+        /// SQL files replayed as the existing schema before analysis, e.g. a
+        /// `pg_dump --schema-only` file or earlier migrations. Repeatable; globs allowed.
+        /// Lets rules see column types and constraints that already exist.
+        #[arg(long = "schema", value_name = "FILE")]
+        schema: Vec<String>,
+
+        /// Treat each migration file as wrapped in a transaction, as Flyway,
+        /// Django and Rails do by default (CREATE INDEX CONCURRENTLY then fails).
+        #[arg(long)]
+        in_transaction: bool,
     },
 
     /// Generate a CI/CD report for posting as a PR comment.
@@ -190,6 +216,17 @@ enum Commands {
         /// Target PostgreSQL major version for version-aware risk scoring.
         #[arg(long, default_value = "14")]
         pg_version: u32,
+
+        /// SQL files replayed as the existing schema before analysis, e.g. a
+        /// `pg_dump --schema-only` file or earlier migrations. Repeatable; globs allowed.
+        /// Lets rules see column types and constraints that already exist.
+        #[arg(long = "schema", value_name = "FILE")]
+        schema: Vec<String>,
+
+        /// Treat each migration file as wrapped in a transaction, as Flyway,
+        /// Django and Rails do by default (CREATE INDEX CONCURRENTLY then fails).
+        #[arg(long)]
+        in_transaction: bool,
     },
 
     /// Intercept a SQL migration and gate execution behind explicit confirmation.
@@ -408,6 +445,8 @@ async fn main() {
             show_locks,
             scan_dir,
             pg_version,
+            schema,
+            in_transaction,
         } => {
             let row_counts = parse_row_counts(table_rows.as_deref());
             let fail_level: RiskLevel = fail_on.into();
@@ -438,6 +477,10 @@ async fn main() {
             } else {
                 RiskEngine::new(row_counts).with_pg_version(pg_version)
             };
+            let engine = configure_engine(engine, &schema, in_transaction);
+            // One analyzer for all files, in order: each file sees the schema
+            // the earlier files leave behind.
+            let mut analyzer = engine.analyzer();
 
             let mut reports = Vec::new();
             let mut all_stmts: Vec<parser::ParsedStatement> = Vec::new();
@@ -447,14 +490,11 @@ async fn main() {
             for pattern in &files {
                 let loaded = load_pattern(pattern);
                 for migration in loaded {
-                    let stmts = match parser::parse(&migration.sql) {
-                        Ok(s) => s,
-                        Err(e) => {
-                            eprintln!("parse error in {}: {}", migration.name, e);
-                            process::exit(2);
-                        }
-                    };
-                    let report = engine.analyze(&migration.name, &stmts);
+                    let report =
+                        engine.analyze_with(&mut analyzer, &migration.name, &migration.sql);
+                    // The legacy statement model still feeds the impact scan
+                    // and the --show-locks timeline.
+                    let stmts = parser::parse(&migration.sql).unwrap_or_default();
 
                     // Collect affected objects for impact scanning
                     affected_tables_global.extend(report.affected_tables.clone());
@@ -512,11 +552,8 @@ async fn main() {
                         HashMap::new();
                     for pattern in &files {
                         for migration in load_pattern(pattern) {
-                            if let Ok(stmts) = parser::parse(&migration.sql) {
-                                let fixes =
-                                    recommendation::suggest_fixes(&stmts, &engine.row_counts);
-                                all_fixes.insert(migration.name.clone(), fixes);
-                            }
+                            let fixes = engine.fixes_sql(&migration.sql);
+                            all_fixes.insert(migration.name.clone(), fixes);
                         }
                     }
                     let md = ci::render_ci_report(
@@ -668,9 +705,17 @@ async fn main() {
             output,
             dry_run,
             table_rows,
+            pg_version,
+            schema,
+            in_transaction,
         } => {
             use colored::Colorize;
             let row_counts = parse_row_counts(table_rows.as_deref());
+            let engine = configure_engine(
+                RiskEngine::new(row_counts).with_pg_version(pg_version),
+                &schema,
+                in_transaction,
+            );
 
             let migration = match load_file(&file) {
                 Ok(f) => f,
@@ -680,16 +725,8 @@ async fn main() {
                 }
             };
 
-            let stmts = match parser::parse(&migration.sql) {
-                Ok(s) => s,
-                Err(e) => {
-                    eprintln!("parse error: {}", e);
-                    process::exit(2);
-                }
-            };
-
-            // Gather fix suggestions
-            let fixes = recommendation::suggest_fixes(&stmts, &row_counts);
+            // Gather fix suggestions from the libpg_query engine
+            let fixes = engine.fixes_sql(&migration.sql);
 
             if fixes.is_empty() {
                 println!(
@@ -745,6 +782,8 @@ async fn main() {
             table_rows,
             fail_on,
             pg_version,
+            schema,
+            in_transaction,
         } => {
             let row_counts = parse_row_counts(table_rows.as_deref());
             let fail_level: RiskLevel = fail_on.into();
@@ -767,6 +806,8 @@ async fn main() {
             } else {
                 RiskEngine::new(row_counts).with_pg_version(pg_version)
             };
+            let engine = configure_engine(engine, &schema, in_transaction);
+            let mut analyzer = engine.analyzer();
 
             let mut reports = Vec::new();
             let mut all_fixes: HashMap<String, Vec<recommendation::FixSuggestion>> = HashMap::new();
@@ -775,15 +816,10 @@ async fn main() {
 
             for pattern in &files {
                 for migration in load_pattern(pattern) {
-                    let stmts = match parser::parse(&migration.sql) {
-                        Ok(s) => s,
-                        Err(e) => {
-                            eprintln!("parse error in {}: {}", migration.name, e);
-                            process::exit(2);
-                        }
-                    };
-                    let report = engine.analyze(&migration.name, &stmts);
-                    let fixes = recommendation::suggest_fixes(&stmts, &engine.row_counts);
+                    let report =
+                        engine.analyze_with(&mut analyzer, &migration.name, &migration.sql);
+                    let fixes = engine.fixes_sql(&migration.sql);
+                    let stmts = parser::parse(&migration.sql).unwrap_or_default();
                     affected_tables.extend(report.affected_tables.clone());
                     collect_column_names(&stmts, &mut affected_columns);
                     all_fixes.insert(migration.name.clone(), fixes);
@@ -910,8 +946,8 @@ async fn main() {
                         let row_counts2 = HashMap::new();
                         let engine = RiskEngine::new(row_counts2);
                         if let Ok(migration) = load_file(&file_path) {
-                            if let Ok(stmts) = parser::parse(&migration.sql) {
-                                let report = engine.analyze(&migration.name, &stmts);
+                            {
+                                let report = engine.analyze_sql(&migration.name, &migration.sql);
                                 match format {
                                     OutputFormat::Json => {
                                         println!(
@@ -1151,6 +1187,21 @@ async fn main() {
 // ─────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────
+
+/// Apply the --schema files, --in-transaction and the config's disabled rules.
+fn configure_engine(engine: RiskEngine, schema: &[String], in_transaction: bool) -> RiskEngine {
+    let mut schema_sql = Vec::new();
+    for pattern in schema {
+        for file in load_pattern(pattern) {
+            schema_sql.push(file.sql);
+        }
+    }
+    let cfg = config::load(None);
+    engine
+        .with_schema(schema_sql)
+        .with_transaction(in_transaction)
+        .with_disabled_rules(cfg.rules.disabled)
+}
 
 fn parse_row_counts(raw: Option<&str>) -> HashMap<String, u64> {
     let mut map = HashMap::new();

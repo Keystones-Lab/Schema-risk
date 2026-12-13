@@ -50,6 +50,7 @@ jobs:
       - name: Install psql client
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
       - run: bash scripts/check-corpus.sh
+      - run: bash scripts/check-locks.sh
 
   docker:
     name: Docker image builds

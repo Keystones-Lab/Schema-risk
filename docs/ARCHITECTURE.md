@@ -1,19 +1,31 @@
 # Architecture
 
-## Today
+## Today (after Phase 1)
 
-One crate, `crates/schema-risk` (CLI + library):
+Two crates:
 
 ```
-SQL file ─▶ parser.rs ─▶ engine.rs ───────────▶ output.rs / ci.rs / sarif.rs
-          (sqlparser-rs)  (risk scoring)
-                       └▶ recommendation.rs ─▶ fix
-                          (separate rules: can disagree with engine.rs)
+--schema files ─▶ Catalog (replayed, "existing")
+                       │
+migration SQL ─▶ sr-postgres::Analyzer ─▶ Analysis ─▶ schema-risk::pg ─▶ MigrationReport
+               libpg_query parse          per statement:              │      / FixSuggestion
+               session: BEGIN, lock_timeout   locks, rewrites,        ▼
+               catalog before each stmt       findings (SR001…)   output.rs · ci.rs · sarif.rs · guard.rs · fix
 ```
 
-Known structural problems (fixed in Phase 1): a generic SQL parser instead of
-Postgres's grammar; two rule sets that disagree; no knowledge of the schema
-before the migration; scores are summed.
+- `crates/sr-postgres`: the analyzer. `sqltype.rs` (type change rules),
+  `locks.rs` (lock modes, conflict matrix, `ALTER TABLE` lock per subcommand),
+  `rules.rs` (SR000–SR025), `catalog.rs` (schema model), `analyze.rs`.
+- `crates/schema-risk`: the CLI. `pg.rs` maps an `Analysis` into the existing
+  report and fix types. `analyze`, `ci-report`, `fix` and `guard`
+  use the new engine. `explain`, `graph`, `diff` and `guard --scan` (code scanning) still use
+  the legacy sqlparser-rs engine (`engine.rs::analyze`) and move in Phase 3.
+
+The level of a migration is its worst finding; nothing is summed.
+
+Correctness is pinned to measurements: `corpus/locks.tsv` (lock + rewrite per
+statement) is checked against Postgres by `scripts/check-locks.sh` and against
+the analyzer by `crates/sr-postgres/tests/locks_fixture.rs`.
 
 ## Target
 

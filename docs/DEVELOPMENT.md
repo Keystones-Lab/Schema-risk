@@ -1,8 +1,15 @@
 # Development setup
 
-SchemaRisk builds on Linux, macOS and Windows today. From Phase 1 it depends on
-**libpg_query** (Postgres's own parser, written in C), which needs clang and is
-hard to build natively on Windows. So on Windows, develop inside **WSL** or **Docker**.
+SchemaRisk builds on Linux, macOS and Windows. It depends on **libpg_query**
+(Postgres's own parser, written in C), compiled by the `pg_query` crate. That build
+needs clang/libclang:
+
+- Linux: `sudo apt install clang libclang-dev` (`scripts/setup-wsl.sh` does this)
+- macOS: Xcode command line tools
+- Windows (native, MSVC): `winget install LLVM.LLVM`. If the build cannot find
+  libclang, set `LIBCLANG_PATH=C:\Program Files\LLVMin`.
+
+WSL and Docker are the alternatives on Windows when you'd rather not install LLVM.
 
 ## Option A: WSL (recommended on Windows)
 
@@ -47,6 +54,14 @@ VS Code users can also "Reopen in Container": `.devcontainer/` uses the same com
 | `scripts/check-corpus.sh` | The labels are true on real Postgres (e.g. `@pg-error` cases really fail) | `make corpus` or `make docker-test` |
 
 CI runs the second check against Postgres 14, 15, 16, 17 and 18.
+
+Lock and rewrite claims live in `corpus/locks.tsv` and are checked both ways:
+
+```bash
+cargo test -p sr-postgres --test locks_fixture   # the analyzer agrees with the file
+bash scripts/check-locks.sh                      # Postgres agrees with the file
+bash scripts/probe.sh users "ALTER TABLE users ALTER COLUMN id TYPE bigint"   # measure one statement
+```
 
 When you fix a known gap, the corpus test fails with "now correct: change its
 @status to pass". That is intentional: flip the label and remove the item from

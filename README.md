@@ -104,9 +104,9 @@ docker build -t schema-risk .
 docker run --rm -v "$PWD:/work" schema-risk analyze migrations/
 ```
 
-**Windows:** the native binary works today. From Phase 1 the parser uses libpg_query
-(Postgres's own C parser), which is easiest to build on Linux, so the supported paths
-on Windows are **WSL** or **Docker**. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+**Windows:** builds natively with MSVC once LLVM is installed (`winget install LLVM.LLVM`),
+because the parser is libpg_query, Postgres's own C parser. WSL and Docker work too.
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ### Analyze Your Migrations
 
@@ -198,19 +198,23 @@ jobs:
 | `TRUNCATE` | CRITICAL | Immediate data destruction |
 | `ON DELETE CASCADE` | MEDIUM | Silent cascading deletes |
 
-### Known gaps
+### How the verdicts are checked
 
-SchemaRisk does **not** yet catch the cases below. They are tracked as labelled test cases in
-[`corpus/cases/`](corpus/cases), checked against real Postgres 14–18 in CI, and fixed in Phase 1
-of the [roadmap](docs/ROADMAP.md).
+Every claim about locks and rewrites is measured, not assumed:
 
-- Type changes judged only by the new type: `int → text` and `text → varchar(n)` are reported LOW, but rewrite the table
-- Non-constant defaults (`DEFAULT now()`, `gen_random_uuid()`) are treated as metadata-only, but rewrite the table
-- `serial` and `GENERATED ... STORED` columns (table rewrite)
-- `ADD FOREIGN KEY` / `ADD CHECK` without `NOT VALID`
-- `CREATE INDEX CONCURRENTLY` inside a transaction (Postgres rejects it)
-- Missing `lock_timeout`, and `UPDATE` / `DELETE` without `WHERE`
-- Scores are added together, so many safe statements can add up to a false HIGH
+- [`corpus/locks.tsv`](corpus/locks.tsv) lists 54 statements with the lock each one takes and
+  whether it rewrites the table. `scripts/check-locks.sh` checks the list against a real server
+  (inside a rolled-back transaction, reading `pg_locks` and `pg_class.relfilenode`), and a Rust
+  test checks that the analyzer agrees with the same list.
+- [`corpus/cases/`](corpus/cases) holds labelled migrations (expected minimum or maximum risk).
+  CI runs them through SchemaRisk and through Postgres 14–18.
+
+Known gaps: none in the corpus. If you find a migration SchemaRisk gets wrong, add it as a case
+with `@status: known-gap` and open a PR.
+
+Parse-only limits to know about: without `--schema` (or `--db-url`), SchemaRisk does not know a
+column's current type, so it reports type changes on unknown columns as MEDIUM ("may rewrite").
+Pass your schema dump or earlier migrations with `--schema` for exact answers.
 
 ## Commands
 
@@ -379,7 +383,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-Windows contributors: use WSL or Docker, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Windows contributors: install LLVM for libclang, or use WSL or Docker. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ---
 

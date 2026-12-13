@@ -414,9 +414,9 @@ pub struct GuardOptions {
 pub fn run_guard(path: &Path, opts: GuardOptions) -> crate::error::Result<GuardOutcome> {
     let actor = detect_actor();
     let migration = load_file(path)?;
-    let stmts = parser::parse(&migration.sql)?;
-    let engine = RiskEngine::new(opts.row_counts.clone());
-    let report = engine.analyze(&migration.name, &stmts);
+    let engine = RiskEngine::new(opts.row_counts.clone())
+        .with_disabled_rules(opts.config.rules.disabled.clone());
+    let report = engine.analyze_sql(&migration.name, &migration.sql);
 
     // Collect operations that need guarding
     let guarded_ops: Vec<_> = report

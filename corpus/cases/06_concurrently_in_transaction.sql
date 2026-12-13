@@ -1,5 +1,5 @@
 -- @expect-min: high
--- @status: known-gap
+-- @status: pass
 -- @pg-error: true
 -- @why: Postgres refuses CREATE INDEX CONCURRENTLY inside a transaction block. The migration fails.
 BEGIN;
